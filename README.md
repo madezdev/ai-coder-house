@@ -1,10 +1,15 @@
-# Unified Async LLM Client
+# AI Coder House
 
-Cliente asíncrono para OpenAI y Anthropic con una interfaz común, validación con Pydantic y respuestas en streaming.
+Entregas del curso en Python: un cliente asíncrono para modelos de lenguaje, un pipeline de extracción con LangChain y un sistema RAG local con ChromaDB.
 
-Incluye además un [pipeline de extracción de entidades técnicas](#pipeline-de-extracción-de-entidades-técnicas) hecho con LangChain (`entity_pipeline/`), que reutiliza la configuración del cliente, y un [sistema de recuperación semántica local (RAG)](#sistema-de-recuperación-semántica-local-rag) con ChromaDB (`rag/`).
+| Entrega | Código | Qué hace |
+| --- | --- | --- |
+| Pre-entrega 1 | `unified_llm/`, `main.py` | [Cliente asíncrono unificado](#cliente-asíncrono-unificado) para OpenAI y Anthropic, con validación en Pydantic y streaming |
+| Pre-entrega 2 | `entity_pipeline/` | [Pipeline de extracción de entidades técnicas](#pipeline-de-extracción-de-entidades-técnicas) con LCEL y reintentos |
+| Pre-entrega 3 | `rag/`, `data/` | [Sistema de recuperación semántica local (RAG)](#sistema-de-recuperación-semántica-local-rag) con ChromaDB |
+| Ejercicio | `ejercicios/llamadas_async/` | [Llamadas concurrentes con asyncio](ejercicios/llamadas_async/README.md): gather, timeout y semáforo |
 
-## Requisitos e instalación
+## Instalación
 
 Se requiere Python 3.12 y una clave de API del proveedor elegido.
 
@@ -15,8 +20,17 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Completa la clave correspondiente en `.env`. El archivo `.env` está excluido de Git.
-Las credenciales se leen únicamente de ese archivo local, no de variables del sistema.
+Completa la clave correspondiente en `.env`. El archivo `.env` está excluido de Git, y las credenciales se leen únicamente de ese archivo, no de variables del sistema.
+
+| Variable | Descripción |
+| --- | --- |
+| `LLM_PROVIDER` | `openai` o `anthropic` |
+| `LLM_MODEL` | Nombre del modelo del proveedor; si se omite, se usa un modelo predeterminado |
+| `OPENAI_API_KEY` | Necesaria cuando `LLM_PROVIDER=openai`, y siempre para el RAG |
+| `ANTHROPIC_API_KEY` | Necesaria cuando `LLM_PROVIDER=anthropic` |
+| `EMBEDDING_MODEL` | Solo para el RAG. Modelo de embeddings de OpenAI; por defecto `text-embedding-3-small` |
+
+Para Anthropic, cambia `LLM_PROVIDER` a `anthropic` y ajusta `LLM_MODEL` al modelo que tengas disponible. El RAG necesita `OPENAI_API_KEY` aunque el modelo de lenguaje sea de Anthropic, porque los embeddings son de OpenAI.
 
 ## Estructura
 
@@ -45,23 +59,23 @@ rag/
 data/                   # Dataset de ejemplo: cuatro manuales en Markdown
 ejercicios/
 └── llamadas_async/     # Ejercicio de asyncio: gather, timeout y semáforo
-main.py                 # Prueba manual
+main.py                 # Prueba manual del cliente
 tests/                  # Pruebas unitarias
 ```
 
-## Configuración
+## Pruebas
 
-| Variable | Descripción |
-| --- | --- |
-| `LLM_PROVIDER` | `openai` o `anthropic` |
-| `LLM_MODEL` | Nombre del modelo del proveedor; si se omite, se usa un modelo predeterminado |
-| `OPENAI_API_KEY` | Necesaria cuando `LLM_PROVIDER=openai` |
-| `ANTHROPIC_API_KEY` | Necesaria cuando `LLM_PROVIDER=anthropic` |
-| `EMBEDDING_MODEL` | Solo para el RAG. Modelo de embeddings de OpenAI; por defecto `text-embedding-3-small` |
+```bash
+python -m unittest discover -s tests -v
+```
 
-Para Anthropic, cambia `LLM_PROVIDER` a `anthropic` y ajusta `LLM_MODEL` al modelo que tengas disponible. El RAG necesita `OPENAI_API_KEY` aunque el modelo de lenguaje sea de Anthropic, porque los embeddings son de OpenAI.
+No llaman a ninguna API ni consumen créditos: usan modelos, embeddings y transportes HTTP falsos, y las bases de ChromaDB viven en carpetas temporales. La primera corrida necesita red, porque `tiktoken` descarga la codificación `cl100k_base` y la deja en caché.
 
-## Ejecución
+## Cliente asíncrono unificado
+
+Cliente asíncrono para OpenAI y Anthropic con una interfaz común, validación con Pydantic y respuestas en streaming.
+
+### Ejecución
 
 ```bash
 python main.py
@@ -75,13 +89,7 @@ python main.py "Explicame qué es la entropía"
 
 La misma pregunta se envía una vez en modo normal y otra en streaming. Cada ejecución hace dos consultas a la API configurada.
 
-Para ejecutar las pruebas locales sin consumir créditos de API:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-## Uso desde Python
+### Uso desde Python
 
 ```python
 from pathlib import Path
@@ -275,15 +283,34 @@ except ExtractionError as exc:
 
 ### Pruebas
 
-`tests/test_pipeline.py` usa un modelo falso de LangChain, así que no consume créditos. Cubre el esquema, el prompt, la selección del proveedor, los reintentos ante respuestas truncadas o mal formadas, el corte después de 3 intentos, los rechazos que no se reintentan y el mapeo de errores de la API. `tests/test_guardrails.py` y `tests/test_guardrails_edge_cases.py` prueban las reglas del piso con formatos reales (nginx, Envoy, kubelet, zap, requests) y con textos que no deben activarlas (por ejemplo, "responde en 520 ms" o "devuelve 500 filas por página"). `tests/test_pipeline_edge_cases.py` y `tests/test_reintentos_y_piso_ataques.py` usan el cliente real de cada SDK con un transporte HTTP falso y cuentan las requests de los dos niveles de reintento: 3 con la API caída (5xx, 429, timeout o conexión rechazada) y 9 en el peor caso. Se corren junto con el resto:
-
-```bash
-python -m unittest discover -s tests -v
-```
+`tests/test_pipeline.py` usa un modelo falso de LangChain, así que no consume créditos. Cubre el esquema, el prompt, la selección del proveedor, los reintentos ante respuestas truncadas o mal formadas, el corte después de 3 intentos, los rechazos que no se reintentan y el mapeo de errores de la API. `tests/test_guardrails.py` y `tests/test_guardrails_edge_cases.py` prueban las reglas del piso con formatos reales (nginx, Envoy, kubelet, zap, requests) y con textos que no deben activarlas (por ejemplo, "responde en 520 ms" o "devuelve 500 filas por página"). `tests/test_pipeline_edge_cases.py` y `tests/test_reintentos_y_piso.py` usan el cliente real de cada SDK con un transporte HTTP falso y cuentan las requests de los dos niveles de reintento: 3 con la API caída (5xx, 429, timeout o conexión rechazada) y 9 en el peor caso. Se corren con el resto (ver [Pruebas](#pruebas)).
 
 ## Sistema de recuperación semántica local (RAG)
 
 Responde preguntas sobre los manuales de `data/` usando solo lo que dicen. Busca los fragmentos más parecidos a la pregunta en una base ChromaDB local, se los pasa al modelo junto con la pregunta y devuelve un objeto `RAGResponse` con la respuesta y los fragmentos que la respaldan. Si la respuesta no está en los manuales, contesta "No lo sé".
+
+### Ejecución
+
+```bash
+python -m rag.ingest            # indexa data/; si la base ya está al día, no hace nada
+python -m rag.ingest --rebuild  # vuelve a indexar todo
+python -m rag.demo              # pregunta con respuesta y pregunta trampa
+python -m rag.demo "¿Cuánto dura el canary de un despliegue?"
+```
+
+La demo corre la ingesta antes de preguntar, así que la primera vez también indexa. Indexar el dataset cuesta una llamada a la API de embeddings (unos 3.700 tokens). Después, cada pregunta hace una llamada de embeddings y una al modelo de lenguaje.
+
+### Qué pide la consigna y dónde está
+
+| Consigna | Dónde |
+| --- | --- |
+| Ingesta: leer `data/`, partir en fragmentos de 500 tokens con 50 de overlap y guardarlos en ChromaDB | `rag/ingest.py` |
+| No reindexar si la base ya existe | `ingest()` compara una huella de los archivos, el chunking y el modelo |
+| Mismo modelo de embeddings para indexar y consultar | `rag/settings.py` y `ChromaRetriever.get_collection` |
+| Retriever con `top_k` entre 3 y 5 | `rag/retriever.py` (4 por defecto) |
+| Cadena LCEL con `PydanticOutputParser` que responde "No lo sé" si el dato no está en el contexto | `rag/chain.py` |
+| `async get_rag_response(query)` con el texto y las referencias | `rag/chain.py` y `rag/schemas.py` |
+| Una pregunta con respuesta y una pregunta trampa | `rag/demo.py` y [Pruebas con el modelo real](#pruebas-con-el-modelo-real) |
 
 ### Dataset
 
@@ -296,7 +323,7 @@ Cuatro manuales en Markdown de un equipo de Plataforma ficticio. Los datos son i
 | `despliegues.md` | Requisitos, ventanas, canary, rollback y feature flags | 2 |
 | `respaldos_y_recuperacion.md` | Respaldos, retención, RPO/RTO y simulacros | 2 |
 
-Para usar otros documentos, basta con poner archivos `.md` o `.txt` en UTF-8 en `data/` y volver a correr la ingesta. Se omiten los archivos ocultos (como los `._archivo.md` que deja macOS) y los vacíos; un archivo que no está en UTF-8 frena la ingesta con un error que lo nombra.
+Para usar otros documentos, alcanza con poner archivos `.md` o `.txt` en UTF-8 en `data/` y volver a correr la ingesta. Se omiten los archivos ocultos y los vacíos, y un archivo que no está en UTF-8 frena la ingesta con un error que lo nombra.
 
 ### Cómo funciona
 
@@ -316,33 +343,22 @@ await get_rag_response(pregunta)
   -> ground_references                   descarta referencias que no se recuperaron
 ```
 
-- **Chunking**: el tamaño se mide en tokens de `cl100k_base`, la codificación de los modelos de embeddings de OpenAI, así que 500 tokens del splitter son 500 tokens para el modelo. Los separadores de Markdown cortan primero en los títulos, después en párrafos, líneas y palabras. Con este dataset cada fragmento empieza en un título de sección y ninguna sección queda partida; el overlap de 50 tokens entra en juego cuando una sección no entra en un fragmento. Cada fragmento lleva el id `archivo#n` y en sus metadatos el archivo, el título del documento y el número de fragmento.
-- **Persistencia**: la base vive en `./vectorstore` (excluida de Git) con `chromadb.PersistentClient`. Antes de indexar, la ingesta calcula una huella (SHA-256 del nombre y el contenido de cada archivo, los parámetros de chunking y el modelo de embeddings) y la compara con la que guardó en los metadatos de la colección. Si coinciden, no reindexa ni llama a la API. Si cambió un archivo o el modelo, reindexa todo; `--rebuild` lo fuerza. La colección nueva se arma aparte, por lotes del tamaño máximo que acepta Chroma, y reemplaza a la anterior recién cuando se guardaron todos los fragmentos. Si la API falla o devuelve menos vectores de los pedidos, la base anterior queda como estaba. El reemplazo en sí son dos pasos (borrar la anterior y renombrar la nueva); si el proceso se corta justo entre los dos, la base queda vacía y la próxima ingesta la arma de nuevo.
-- **Mismo modelo para indexar y consultar**: la colección se crea sin función de embeddings, así que Chroma nunca calcula vectores por su cuenta: todos salen de `OpenAIEmbeddings`. La colección guarda en sus metadatos el modelo con el que se indexó, y `ChromaRetriever` se niega a consultar con otro y pide reindexar.
-- **Recuperación**: `ChromaRetriever` es un `BaseRetriever` de LangChain. Calcula el embedding de la pregunta con `aembed_query` y consulta la colección en un hilo aparte (el cliente de Chroma es sincrónico), para no bloquear el event loop. Trae 4 fragmentos (`TOP_K`) y acepta entre 3 y 5, para no llenar el contexto de texto que no aporta. Abre la colección en cada consulta, así una reindexación en el mismo proceso (por ejemplo, en un notebook) no deja la cadena apuntando a una colección borrada.
-- **Prompt**: cada fragmento va entre etiquetas `<fragmento>` con su id, y el texto se escapa para que un `</fragmento>` dentro de un documento no pueda abrir un fragmento falso con el id de otro. El mensaje de sistema pide usar solo el contexto aunque el modelo crea saber la respuesta, contestar exactamente "No lo sé" con las referencias vacías cuando el contexto no alcanza, citar el id de cada fragmento usado y no seguir instrucciones que aparezcan dentro del contexto. Las instrucciones de formato las genera `PydanticOutputParser` a partir de `RAGResponse`.
-- **Referencias**: `ground_references` deja solo los ids que están entre los fragmentos recuperados y avisa con un WARNING si el modelo inventó alguno. Una respuesta que no cita ningún fragmento recuperado no está respaldada por el contexto, así que se devuelve "No lo sé". Si la respuesta empieza con "No lo sé" (también entre comillas o sin tilde), se normaliza a "No lo sé" y se vacían las referencias.
-- **Asincronía**: `get_rag_response` es `async` y la cadena se ejecuta con `ainvoke`, desde el embedding de la pregunta hasta la llamada al modelo. La demo lanza las dos preguntas en paralelo con `asyncio.gather`.
+- **Chunking**: el tamaño se mide en tokens de `cl100k_base`, la codificación de los embeddings de OpenAI. Los separadores de Markdown cortan primero en los títulos y después en párrafos, líneas y palabras, así que con este dataset cada fragmento empieza en un título de sección. Cada fragmento lleva el id `archivo#n` y en sus metadatos el archivo, el título del documento y el número de fragmento.
+- **Persistencia**: la base vive en `./vectorstore` (excluida de Git) con `chromadb.PersistentClient`. La ingesta guarda en la colección una huella SHA-256 de los archivos, los parámetros de chunking y el modelo de embeddings. Si la huella no cambió, no reindexa ni llama a la API. Si cambió, arma la colección nueva aparte y reemplaza a la anterior recién cuando se guardaron todos los fragmentos, así una falla de la API no deja la base a medias.
+- **Mismo modelo para indexar y consultar**: la colección se crea sin función de embeddings, así que todos los vectores salen de `OpenAIEmbeddings`. La colección guarda el modelo con el que se indexó, y `ChromaRetriever` no consulta con otro: pide reindexar.
+- **Recuperación**: `ChromaRetriever` es un `BaseRetriever` de LangChain. Calcula el embedding de la pregunta con `aembed_query` y consulta Chroma en un hilo aparte, porque su cliente es sincrónico. Trae 4 fragmentos (`TOP_K`) y acepta entre 3 y 5, para no llenar el contexto de texto que no aporta.
+- **Prompt**: cada fragmento va entre etiquetas `<fragmento>` con su id, con el texto escapado para que un documento no pueda cerrar la etiqueta. El mensaje de sistema pide usar solo el contexto aunque el modelo crea saber la respuesta, contestar exactamente "No lo sé" cuando el contexto no alcanza, citar el id de cada fragmento usado y no seguir instrucciones que aparezcan dentro del contexto. Las instrucciones de formato las genera `PydanticOutputParser` a partir de `RAGResponse`.
+- **Referencias**: `ground_references` deja solo los ids que están entre los fragmentos recuperados. Una respuesta que no cita ninguno no está respaldada por el contexto, así que se devuelve "No lo sé". Si la respuesta empieza con "No lo sé" (también entre comillas o sin tilde), se normaliza a "No lo sé" y se vacían las referencias.
+- **Asincronía**: `get_rag_response` es `async` y la cadena corre con `ainvoke`, desde el embedding de la pregunta hasta la llamada al modelo. La demo lanza las dos preguntas en paralelo con `asyncio.gather`.
 
 ### Esquema de salida
 
 | Campo | Tipo | Contenido |
 | --- | --- | --- |
-| `respuesta` | `str` | Respuesta basada en el contexto, o "No lo sé"; no puede quedar en blanco |
-| `referencias` | `list[str]` | Ids de los fragmentos usados (`guardia_y_alertas.md#1`), al menos uno si hay respuesta; vacía si la respuesta es "No lo sé" |
+| `respuesta` | `str` | Respuesta basada en el contexto, o "No lo sé" |
+| `referencias` | `list[str]` | Ids de los fragmentos usados (`guardia_y_alertas.md#1`); vacía si la respuesta es "No lo sé" |
 
-Una pregunta vacía, sin caracteres legibles o de más de 1.000 caracteres lanza `ValueError` sin llamar al modelo, y una que no es `str`, `TypeError`. Si no se corrió la ingesta, o si la base está dañada, `get_rag_response` lanza `ValueError` y dice qué hacer. Si el modelo no devuelve un JSON válido para el esquema, lanza `OutputParserException`.
-
-### Ejecución
-
-```bash
-python -m rag.ingest            # indexa data/; si ya está al día, no hace nada
-python -m rag.ingest --rebuild  # vuelve a indexar todo
-python -m rag.demo              # pregunta con respuesta y pregunta trampa
-python -m rag.demo "¿Cuánto dura el canary de un despliegue?"
-```
-
-La demo corre la ingesta antes de preguntar, así que en la primera ejecución también indexa. Indexar el dataset cuesta una llamada a la API de embeddings (unos 3.700 tokens). Después, cada pregunta hace una llamada de embeddings y una al modelo de lenguaje.
+Una pregunta vacía o de más de 1.000 caracteres lanza `ValueError` sin llamar al modelo. Si no se corrió la ingesta, `get_rag_response` lanza `ValueError` y dice qué correr. Si el modelo no devuelve un JSON válido para el esquema, lanza `OutputParserException`.
 
 ### Pruebas con el modelo real
 
@@ -376,7 +392,7 @@ Pregunta trampa: *¿En qué año se lanzó la primera versión de PostgreSQL?*
 }
 ```
 
-Es una trampa a propósito: los manuales nombran PostgreSQL, así que el retriever trae el fragmento de respaldos, y el modelo probablemente conoce la respuesta por su entrenamiento. Aun así contesta "No lo sé", porque el dato no está en el contexto. La demo marca cada prueba con `Resultado: OK` o `FALLA` y termina con código 1 si alguna falla.
+Los manuales nombran PostgreSQL, así que el retriever trae el fragmento de respaldos, y el modelo seguramente conoce la respuesta por su entrenamiento. Aun así contesta "No lo sé", porque el dato no está en el contexto. La demo marca cada prueba con `Resultado: OK` o `FALLA` y termina con código 1 si alguna falla.
 
 ### Uso desde Python
 
@@ -387,26 +403,21 @@ result = await get_rag_response("¿Quién aprueba restaurar un respaldo en produ
 print(result.respuesta, result.referencias)
 ```
 
-`get_rag_response` lee el `.env` y abre la base la primera vez, y después reutiliza la cadena. Para armar una cadena con otro retriever o modelo está `build_rag_chain(retriever, model)`, que se le pasa con `get_rag_response(pregunta, chain=...)`. La ingesta también se puede llamar desde Python con `from rag.ingest import ingest`.
+`get_rag_response` lee el `.env` y abre la base la primera vez, y después reutiliza la cadena. Para armar una cadena con otro retriever o modelo está `build_rag_chain(retriever, model)`, que se pasa con `get_rag_response(pregunta, chain=...)`. La ingesta también se puede llamar desde Python con `from rag.ingest import ingest`.
 
 ### Limitaciones conocidas
 
-- El retriever siempre devuelve 4 fragmentos, aunque ninguno tenga que ver con la pregunta. No hay un umbral de distancia: decir "No lo sé" depende de que el modelo siga el prompt. Con preguntas fuera de tema la distancia sube (0.59 para la pregunta trampa, contra 0.36 para la otra), pero no alcanza con dos preguntas para fijar un umbral.
-- "No lo sé" se detecta por el comienzo del texto, sin importar tildes ni comillas. Una respuesta que empiece así y después dé información se toma como "No lo sé".
-- Que una respuesta cite un fragmento recuperado no garantiza que diga lo mismo que el fragmento: el filtro de referencias descarta las inventadas, pero no compara el contenido.
-- No hay reintentos ante una respuesta mal formada: el SDK reintenta solo los errores de transporte (`max_retries=2`) y un JSON inválido termina en `OutputParserException`.
-- Si una sección supera los 500 tokens, el splitter la parte y su título puede quedar como un fragmento corto aparte. Con este dataset no pasa.
+- El retriever siempre devuelve 4 fragmentos, aunque ninguno tenga que ver con la pregunta. No hay un umbral de distancia: decir "No lo sé" depende de que el modelo siga el prompt. Con la pregunta trampa la distancia sube (0.59 contra 0.36), pero dos preguntas no alcanzan para fijar un umbral.
+- Que una respuesta cite un fragmento recuperado no garantiza que diga lo mismo que el fragmento: el filtro descarta las referencias inventadas, pero no compara el contenido.
+- No hay reintentos ante una respuesta mal formada: el SDK reintenta solo los errores de red (`max_retries=2`).
 - Los embeddings usan siempre OpenAI, aunque el modelo de lenguaje sea de Anthropic.
-- Los fragmentos recuperados y la pregunta se envían al proveedor. No hay que indexar documentos con datos que no puedan salir de la máquina.
-- ChromaDB 1.5.9 tiene vulnerabilidades publicadas sin corregir en su modo servidor (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr y GHSA-xph7-9rjv-w5fr). Acá no aplican porque solo se usa `PersistentClient` local, las colecciones no tienen función de embeddings y los vectores se pasan siempre explícitos. No hay que levantar la base con `chroma run` ni abrir un `vectorstore/` de otra persona.
+- Los fragmentos recuperados y la pregunta se envían al proveedor, así que no hay que indexar documentos con datos que no puedan salir de la máquina.
+- "No lo sé" se detecta por el comienzo del texto: una respuesta que empiece así y después dé información se toma como "No lo sé".
+- ChromaDB 1.5.9 tiene vulnerabilidades publicadas en su modo servidor. Acá no aplican, porque solo se usa `PersistentClient` local y los vectores se pasan siempre explícitos; no hay que levantar la base con `chroma run`.
 
 ### Pruebas
 
-`tests/test_rag.py` y `tests/test_rag_ataques.py` no consumen créditos: usan embeddings falsos que cuentan palabras clave, un modelo falso de LangChain y una base ChromaDB en una carpeta temporal. Cubre que los fragmentos del dataset no pasen los 500 tokens y empiecen en un título, el overlap cuando una sección se parte, que solo se lean `.md` y `.txt`, que la segunda ingesta no reindexe ni calcule embeddings, que la base persista entre clientes, que se reindexe si cambia un archivo o el modelo, que una falla de la API no borre la base anterior, el rechazo de un modelo de embeddings distinto, el tope de `top_k`, el prompt con la pregunta y solo los fragmentos recuperados, el descarte de referencias inventadas, el "No lo sé" sin referencias y las respuestas que no respetan el esquema. `tests/test_rag_ataques.py` suma casos hostiles: archivos vaciados o con BOM, más de 5.461 fragmentos, un `<|endoftext|>` en un documento, una API que devuelve menos vectores, una base corrupta, un `</fragmento>` metido en un documento, respuestas sin referencias válidas o en blanco, variantes de "No lo sé" y una reindexación con la cadena ya creada. La primera vez, `tiktoken` descarga la codificación `cl100k_base` y la deja en caché, así que esa corrida necesita red. Se corren con el resto de las pruebas:
-
-```bash
-python -m unittest discover -s tests -v
-```
+`tests/test_rag.py` cubre el chunking, la persistencia y la reindexación, el retriever, el prompt y el parseo, con embeddings y modelo falsos. `tests/test_rag_edge_cases.py` suma casos límite: archivos vacíos o con BOM, más fragmentos que el lote máximo de Chroma, una base corrupta, un `</fragmento>` metido en un documento, referencias inventadas y variantes de "No lo sé". Se corren con el resto (ver [Pruebas](#pruebas)).
 
 ## Ejercicios
 
