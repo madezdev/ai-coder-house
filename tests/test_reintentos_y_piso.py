@@ -1,4 +1,4 @@
-"""Ataques al piso opcional y a los dos niveles de reintento (devolución de la preentrega 2).
+"""Piso opcional y conteo de requests en los dos niveles de reintento.
 
 Los conteos usan el cliente del SDK que LangChain arma dentro de build_chat_model, copiado con
 solo el transporte HTTP cambiado, así cuentan con el max_retries y el timeout de producción.
