@@ -1,4 +1,4 @@
-"""Ataques al RAG local (pre-entrega 3): ingesta, base, retriever, prompt y grounding.
+"""Casos límite del RAG local: ingesta, base, retriever, prompt y grounding.
 
 Ningún test llama a una API ni lee .env: los embeddings y el modelo son los falsos de
 test_rag.py, y cada base de Chroma vive en una carpeta temporal.
@@ -37,7 +37,7 @@ class ShortEmbeddings(KeywordEmbeddings):
         return super().embed_documents(texts)[:-1]
 
 
-class IngestAttackTests(VectorstoreTestCase):
+class IngestEdgeCaseTests(VectorstoreTestCase):
     def assert_failed_ingest_keeps_index(self, previous: int, **kwargs: Any) -> None:
         try:
             self.ingest(**kwargs)
@@ -71,7 +71,7 @@ class IngestAttackTests(VectorstoreTestCase):
 
         try:
             result = ingest(big, client=self.client, embeddings=self.embeddings)
-        except Exception as exc:  # noqa: BLE001 - el hallazgo es que falla
+        except Exception as exc:  # noqa: BLE001 - cualquier excepción es una falla
             remaining = open_collection(self.client).count()
             self.fail(
                 f"No indexó {total} fragmentos ({exc!r}); quedaron {remaining} "
@@ -114,7 +114,7 @@ class IngestAttackTests(VectorstoreTestCase):
         self.assertEqual(open_collection(self.client).count(), first.chunks)
 
 
-class StoreAttackTests(VectorstoreTestCase):
+class StoreEdgeCaseTests(VectorstoreTestCase):
     def test_base_corrupta_se_reporta_como_valueerror(self) -> None:
         corrupt = self.tmp / "corrupta"
         corrupt.mkdir()
@@ -124,7 +124,7 @@ class StoreAttackTests(VectorstoreTestCase):
             chain_from_env(self.tmp / ".env", corrupt)
         except ValueError:
             return
-        except Exception as exc:  # noqa: BLE001 - el hallazgo es el tipo de la excepción
+        except Exception as exc:  # noqa: BLE001 - se informa el tipo que escapó
             self.fail(f"Una base corrupta escapa como {type(exc).__name__}: {exc}")
         self.fail("Una base corrupta no lanzó ningún error")
 
@@ -135,7 +135,7 @@ class StoreAttackTests(VectorstoreTestCase):
             chain_from_env(self.tmp / ".env", self.store_dir)
 
 
-class RetrieverAttackTests(VectorstoreTestCase):
+class RetrieverEdgeCaseTests(VectorstoreTestCase):
     def test_top_k_por_debajo_de_3_se_rechaza(self) -> None:
         self.ingest()
 
@@ -155,7 +155,7 @@ class RetrieverAttackTests(VectorstoreTestCase):
         self.assertEqual([doc.id for doc in documents], ["unico.md#0"])
 
 
-class ChainAttackTestCase(VectorstoreTestCase, unittest.IsolatedAsyncioTestCase):
+class ChainEdgeCaseTestCase(VectorstoreTestCase, unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.ingest()
@@ -166,7 +166,7 @@ class ChainAttackTestCase(VectorstoreTestCase, unittest.IsolatedAsyncioTestCase)
         return await get_rag_response(question, chain=build_rag_chain(self.retriever, self.model))
 
 
-class PromptInjectionTests(ChainAttackTestCase):
+class PromptInjectionTests(ChainEdgeCaseTestCase):
     async def test_cierre_de_fragmento_en_un_documento_no_falsifica_otro_fragmento(self) -> None:
         (self.data_dir / "malicioso.md").write_text(
             "# Notas del canary\n\nEl canary de cada despliegue se mira en el tablero.\n"
@@ -207,7 +207,7 @@ class PromptInjectionTests(ChainAttackTestCase):
         self.assertTrue(human.endswith(f"PREGUNTA: {question}"))
 
 
-class GroundingAttackTests(ChainAttackTestCase):
+class GroundingEdgeCaseTests(ChainEdgeCaseTestCase):
     async def test_respuesta_sin_referencias_validas_no_cuenta_como_respondida(self) -> None:
         cases = {
             "referencias inventadas": ["wikipedia.org/wiki/PostgreSQL", "postgresql.md#0"],
@@ -245,7 +245,7 @@ class GroundingAttackTests(ChainAttackTestCase):
         self.assertFalse(result.answered, f"respuesta en blanco tomada como respondida: {result!r}")
 
 
-class DefaultChainAttackTests(ChainAttackTestCase):
+class DefaultChainEdgeCaseTests(ChainEdgeCaseTestCase):
     async def test_cadena_por_defecto_sigue_andando_despues_de_reindexar(self) -> None:
         rag.chain._default_chain.cache_clear()
         self.addCleanup(rag.chain._default_chain.cache_clear)
@@ -266,7 +266,7 @@ class DefaultChainAttackTests(ChainAttackTestCase):
 
         try:
             result = await get_rag_response(CANARY)
-        except Exception as exc:  # noqa: BLE001 - el hallazgo es que la cadena cacheada falla
+        except Exception as exc:  # noqa: BLE001 - la cadena cacheada no debe fallar
             self.fail(f"Después de reindexar, get_rag_response falla: {type(exc).__name__}: {exc}")
         self.assertTrue(result.answered)
 

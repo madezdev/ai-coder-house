@@ -201,8 +201,8 @@ class RealClientTruncationTests(MockedProviderCase):
         with self.assertRaises(TruncatedOutputError):
             await process_text("ERROR redis", chain=chain)
 
-    # Accepted risk: the brief requires model.with_structured_output(Schema), whose parser runs
-    # before our finish_reason check and logs LangChain's own ERROR. The cut object is still
+    # Known limitation: with_structured_output(Schema) parses the reply before our finish_reason
+    # check, so LangChain logs its own ERROR. The cut object is still
     # discarded and retried. If LangChain stops logging, this test passes and fails the run.
     @unittest.expectedFailure
     async def test_anthropic_truncation_is_detected_before_parsing(self) -> None:
@@ -239,7 +239,7 @@ class RealClientRefusalAndFailureTests(MockedProviderCase):
                     await process_text("ERROR redis", chain=chain)
                 except ExtractionError:
                     continue
-                except Exception as exc:  # noqa: BLE001 - the leaked type is the finding
+                except Exception as exc:  # noqa: BLE001 - report the type that leaked
                     self.fail(f"se escapó {type(exc).__name__}: {str(exc)[:80]}")
                 self.fail("devolvió un objeto con una respuesta inválida")
 
@@ -330,7 +330,7 @@ class InputEdgeCases(unittest.IsolatedAsyncioTestCase):
             await process_text(None, chain=scripted_chain(tool_reply()))  # type: ignore[arg-type]
         except (TypeError, ValueError):
             return
-        except Exception as exc:  # noqa: BLE001 - the leaked type is the finding
+        except Exception as exc:  # noqa: BLE001 - report the type that leaked
             self.fail(f"se escapó {type(exc).__name__}: {exc}")
         self.fail("aceptó None como texto")
 
